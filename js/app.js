@@ -13,8 +13,10 @@ import { getSettings, setSettings, applyTheme } from './core/storage.js';
 import { el, button, $, today, rich } from './core/dom.js';
 import { RUN, runPrinciple, classic } from './games.js';
 import { runExam } from './exam.js';
-import { viewPaper, viewKey } from './paper.js';
+import { viewPaper, viewKey, helpCap } from './paper.js';
 import { viewRef } from './pages/ref.js';
+import { helper, tablesBtn, helpNote, sender, HELP } from './help.js';
+import { viewMin, minFor, minCard } from './pages/min.js';
 import { viewInfo, countdown, EXAM, plural } from './pages/info.js';
 import { viewTeacher, readSetup } from './pages/teacher.js';
 import { sfx } from './sfx.js';
@@ -45,6 +47,7 @@ function route() {
   if (h.startsWith('t/')) return viewTopic(+h.split('/')[1]);
   if (h.startsWith('topic/') && THEME[h.split('/')[1]]) return viewTheme(THEME[h.split('/')[1]]);
   if (h === 'ref') return page(viewRef());
+  if (h === 'min') return page(viewMin());
   if (h === 'exam') return page(viewInfo());
   if (h === 'teacher') return page(viewTeacher());
   if (h === 'progress') return viewProgress();
@@ -72,14 +75,19 @@ function viewSetup(o) {
 }
 
 // ——— шапка ———
+/** переключатель вида: есть на всех страницах и в домашней работе */
+function viewSwitch() {
+  const sw = button('', 'btn ghost viewsw', () => { setSettings({ style: oge() ? 'classic' : 'oge' }); applyTheme(); route(); });
+  sw.append(el('span', 'long', 'Вид: '), oge() ? 'ОГЭ' : 'обычный', el('span', 'sw' + (oge() ? ' on' : ''))); sw.title = 'Переключить вид: как на экзамене или обычный'; sw.setAttribute('aria-label', `Вид: ${oge() ? 'как на ОГЭ' : 'обычный'}. Переключить`);
+  return sw;
+}
 function topbar(back) {
   const lv = P.level();
   const bar = el('header', 'topbar');
   if (back) { const a = el('a', 'btn ghost icon', '←'); a.href = '#'; a.setAttribute('aria-label', 'На главную'); bar.append(a); }
   const brand = el('a', 'brand'); brand.href = '#'; brand.innerHTML = '<img src="icons/icon.svg" alt="" width="30" height="30"><b>ХимОГЭ</b>'; bar.append(brand);
   bar.append(el('span', 'grow'));
-  const sw = button('', 'btn ghost viewsw', () => { setSettings({ style: oge() ? 'classic' : 'oge' }); applyTheme(); route(); });
-  sw.append(el('span', 'long', 'Вид: '), oge() ? 'ОГЭ' : 'обычный', el('span', 'sw' + (oge() ? ' on' : ''))); sw.title = 'Переключить вид: как на экзамене или обычный'; sw.setAttribute('aria-label', `Вид: ${oge() ? 'как на ОГЭ' : 'обычный'}. Переключить`);
+  const sw = viewSwitch();
   const lvl = el('a', 'lvl'); lvl.href = '#progress'; lvl.title = `${P.xp()} XP`;
   lvl.append(el('span', 'lvname', lv.name), el('span', 'xpbar', el('i')));
   lvl.querySelector('i').style.width = Math.round(lv.pct * 100) + '%';
@@ -98,7 +106,7 @@ function viewHome() {
   const start = el('a', 'start'); start.href = '#play';
   start.innerHTML = `<span class="play">▶</span><span><b>Тренировка дня</b><span class="meta">≈ ${s.minutes} мин${next ? ` · новое: задание ${next}, «${TOPIC[next].title}»` : ' · повторение и слабые места'}</span></span>`;
   wrap.append(start);
-  wrap.append(el('div', 'row tiles2', link(L.href({ themes: ['full'], v: full }), 'btn', `Полный вариант ОГЭ № ${full}`), link('#ref', 'btn', 'Таблицы с экзамена'), link('#exam', 'btn', 'Об экзамене'), link('#progress', 'btn', 'Мой прогресс')));
+  wrap.append(el('div', 'row tiles2', link(L.href({ themes: ['full'], v: full }), 'btn', `Полный вариант ОГЭ № ${full}`), link('#min', 'btn', 'Самое главное'), link('#ref', 'btn', 'Таблицы с экзамена'), link('#exam', 'btn', 'Об экзамене'), link('#progress', 'btn', 'Мой прогресс')));
   wrap.append(forecastCard(f.score, f.grade));
   wrap.append(el('h2', null, 'Темы'), el('p', 'meta', 'Прошли тему на уроке – открой её и реши вариант.'));
   wrap.append(el('div', 'themes', ...THEMES.map(t => { const n = L.nextVariant([t.id]) - 1, a = link('#topic/' + t.id, 'theme', ''); a.append(el('b', null, t.title), el('span', 'meta', n ? `решено вариантов: ${n}` : 'вариант 1')); return a; })));
@@ -113,6 +121,7 @@ function viewTheme(t) {
   const w = el('main', 'wrap'), next = L.nextVariant([t.id]), n = ITEMS.filter(inTheme(t.id)).length;
   w.append(el('h1', null, t.title), el('p', 'meta', t.el ? 'Все типы заданий ОГЭ на вещества этой темы.' : `Задания ОГЭ № ${t.tasks.join(', ')}.`),
     el('div', 'row', link(L.href({ themes: [t.id], v: next }), 'btn primary', `Решать вариант ${next}`), link('#play/th/' + t.id, 'btn', 'Короткая тренировка, 10 заданий')));
+  if (minFor(t.id).length) { const m = el('details', 'mintopic', el('summary', null, 'Самое главное по теме')); m.append(...minFor(t.id).map(minCard)); w.append(m); }
   const g = el('div', 'variants');
   for (let v = 1; v <= Math.max(8, next + 3); v++) { const p = { ed: L.EDITION, themes: [t.id], v }, r = L.results.get(p), a = link(L.href(p), 'variant' + (r ? ' done' : L.draft.get(p) ? ' open' : ''), ''); a.append(el('b', null, String(v)), el('span', 'meta', r ? `${r.p} из ${r.max}` : L.draft.get(p) ? 'начат' : 'новый')); g.append(a); }
   w.append(el('h2', null, 'Варианты'), g, el('p', 'meta', `В теме ${n} ${plural(n, 'карточка', 'карточки', 'карточек')}. Номер варианта всегда открывает одни и те же задания.`));
@@ -163,6 +172,7 @@ function viewTopic(n) {
 }
 
 // ——— тренировка ———
+const resume = new Map();   // обычный вид: где остановились в работе по ссылке, если переключить вид и вернуться
 async function play(queue, mode, focus = null, paper = null) {
   playing = true;
   const token = Symbol(); play.token = token;
@@ -170,11 +180,12 @@ async function play(queue, mode, focus = null, paper = null) {
   const bar = el('div', 'progress', el('div', 'pbar'));
   const top = el('header', 'topbar'); const x = link('#', 'btn ghost icon', '✕'); x.setAttribute('aria-label', 'Закончить');
   const combo = el('span', 'combo'); const xpS = el('span', 'xpgain', '+0 XP'), ex = oge();
-  top.append(x, bar); if (!ex) top.append(combo, xpS);
+  top.append(x, bar); if (!ex && !paper) top.append(combo, xpS); if (paper) top.append(viewSwitch());
   const stage = el('main', 'wrap task' + (ex ? ' oge' : ''));
   main.replaceChildren(top, stage);
   const f0 = P.forecast(ITEMS).score, xp0 = P.xp();
-  let k = 0, n = 0, right = 0, streak = 0, gained = 0; const requeued = new Set(); let got = 0, max = 0;
+  let k = 0, n = 0, right = 0, streak = 0, gained = 0; const requeued = new Set(); let got = 0, max = 0, log = [];
+  const rk = paper && L.href(paper); if (resume.has(rk)) ({ k, n, right, got, max, log } = resume.get(rk));
   if (!queue.length) stage.append(el('p', 'say', 'Сейчас нечего повторять. Загляни завтра или выбери тему.'));
   while (k < queue.length) {
     if (play.token !== token) return;
@@ -188,13 +199,17 @@ async function play(queue, mode, focus = null, paper = null) {
     window.__xem.spec = spec;
     const ctx = { task: it.task, again: e.again, level: fade.get(it.id) };
     const t0 = Date.now();
-    const old = ex ? null : classic(spec), r = ex ? await runExam(stage, spec, ctx) : await RUN[old.type](stage, old, ctx);
+    const help = paper?.themes[0] === 'full' ? null : helper(spec, ex ? { onSolution: () => ctx.submit() } : {});
+    ctx.help = help; ctx.tables = tablesBtn(); if (!ex) ctx.tools = el('div', 'qtools', help?.btn, ctx.tables, help?.box);
+    let old = ex ? null : classic(spec), r = ex ? await runExam(stage, spec, ctx) : await RUN[old.type](stage, old, ctx);
     if (play.token !== token) return;
-    const secs = (Date.now() - t0) / 1000;
+    const secs = (Date.now() - t0) / 1000, pts = r.pts ?? points(it.task, r); r.help = help?.level || 0;
+    log.push([it.task, pts, spec.pts, r.help]);
+    if (r.help === 3) r = { ...r, correct: false, conf: 2, overconfident: false };   // с открытым решением ответ не засчитывается как свой
     if (!e.again) {
       n++; if (r.correct) right++;
       if (srsOk(it)) grade(it, r, spec); P.logAnswer(r.correct, secs);
-      got += r.pts ?? points(it.task, r); max += TOPIC[it.task].pts;
+      got += pts; max += TOPIC[it.task].pts;
       if (old?.steps) fade.set(it.id, fade.get(it.id) + (r.correct ? 1 : -1));
     }
     streak = r.correct ? streak + 1 : 0;
@@ -204,20 +219,24 @@ async function play(queue, mode, focus = null, paper = null) {
     gained += g; xpS.textContent = `+${gained} XP`;
     combo.textContent = streak >= 3 ? `🔥 ×${streak}` : '';
     if (!paper && !r.correct && !requeued.has(it.id)) { requeued.add(it.id); queue.splice(Math.min(queue.length, k + 4), 0, { item: it, again: true }); }
-    k++; scrollTo(0, 0);
+    k++; scrollTo(0, 0); if (paper) resume.set(rk, { k, n, right, got, max, log });
   }
+  resume.delete(rk);
   bar.firstChild.style.width = '100%';
   playing = false;
   const f1 = P.forecast(ITEMS);
+  const note = helpNote(log.map(x => x[0]), log.map(x => x[3]));
   if (paper) L.results.set(paper, { p: got, max, at: Date.now() });
-  P.queueSend(ITEMS, { mode, answered: n, correct: right, points: got, max });
+  P.queueSend(ITEMS, { mode: paper ? `${mode}. ${note}`.trim() : mode, answered: n, correct: right, points: got, max });
   const done = el('div', 'done');
   done.append(el('h2', null, 'Готово'));
   if (paper) done.append(el('p', 'say', `Результат: ${got} из ${max} баллов.`));
   if (n) done.append(el('p', 'say', `Ответов: ${n}, верно с первого раза: ${right} (${Math.round(100 * right / n)} %).${ex ? '' : ` Опыт: +${P.xp() - xp0} XP.`}`));
   done.append(forecastCard(f1.score, f1.grade, true));
   if (f1.score > f0) done.append(el('p', 'meta', `Прогноз вырос на ${f1.score - f0} ${plural(f1.score - f0, 'балл', 'балла', 'баллов')}.`));
-  done.append(el('div', 'row', link('#', 'btn primary', 'На главную'), link('#progress', 'btn', 'Мой прогресс')));
+  if (note) done.append(el('p', 'meta', note));
+  const [send, sent] = paper ? sender(() => [`ОГЭ химия: ${L.title(paper.themes)}, вариант ${paper.v}`, `Результат: ${got} из ${max} баллов (обычный вид)`, `Без помощи: ${log.filter(x => !x[3]).length} из ${log.length} заданий`, '', ...log.map(([t, a, b, h]) => `№ ${t}${h ? ` (${HELP[h]})` : ''}: ${a} из ${b}`), '', `Ответы: ${location.href.split('#')[0].split('?')[0]}${L.href(paper).replace('#hw', '#key')}`].join('\n')) : [];
+  done.append(el('div', 'row', send, link('#', 'btn primary', 'На главную'), link('#progress', 'btn', 'Мой прогресс')), sent || '');
   stage.replaceChildren(done);
 }
 const srsOk = it => byId.has(it.id);
@@ -233,7 +252,7 @@ function grade(it, r, spec) {
   if (spec.open) g = r.part >= 0.999 ? 3 : r.part >= 0.6 ? 2 : 1;
   else if (r.correct) g = r.conf === 1 ? 2 : (r.conf === 3 && (srs.card(it.id)?.reps || 0) >= 2 && !r.guided ? 4 : 3);
   else g = r.part >= 0.5 ? 2 : 1;
-  srs.grade(it.id, g, { overconfident: !!r.overconfident });
+  srs.grade(it.id, Math.min(g, helpCap(r.help)), { overconfident: !!r.overconfident });
 }
 function toast(msg) { const t = el('div', 'toast', msg); document.body.append(t); setTimeout(() => t.remove(), 3000); }
 

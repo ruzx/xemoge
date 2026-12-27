@@ -29,6 +29,7 @@ function head(host, spec, ctx) {
   if (spec.sub) host.append(el('div', 'sub', ...spec.sub.map(s => html('p', null, s))));
   if (spec.pic) { const p = el('div', 'pic'); p.innerHTML = atomSVG(spec.pic); host.append(p); }
   if (spec.eq) host.append(html('p', 'eq', spec.eq));
+  if (ctx.tools) host.append(ctx.tools);
 }
 
 /** Кнопки «Уверен / Думаю / Наугад» (уверенность до проверки), или одна кнопка «Проверить» */
@@ -53,6 +54,7 @@ export function feedback(host, ok, spec, ctx, extra) {
     const d = el('details', 'rule'); d.append(el('summary', null, 'Принцип: ' + t.title), ...t.rule.map(r => html('p', null, r)), html('p', 'tip', t.tip));
     fb.append(d);
   }
+  if (!host.classList.contains('part')) ctx.help?.lock();
   host.append(fb);
   sfx(ok ? 'ok' : 'bad');
   return fb;
@@ -126,10 +128,10 @@ export function runMatch(host, spec, ctx, inner) {
     const bar = checkBar(submit, inner);
     const rows = spec.left.map((l, i) => {
       const row = el('div', 'mrow');
-      const lab = el('div', 'mleft'); lab.innerHTML = `<span class="k">${L[i]}</span> ${rich(l.t)}`;
+      const lab = el('div', 'mleft'); lab.innerHTML = `<span class="k">${L[i]}</span><span>${rich(l.t)}</span>`;
       const chips = el('div', 'mchips');
       spec.right.forEach((r, j) => {
-        const c = button('', 'chip'); c.innerHTML = `<span class="k">${j + 1}</span> ${rich(r)}`;
+        const c = button('', 'chip'); c.innerHTML = `<span class="k">${j + 1}</span><span>${rich(r)}</span>`;
         c.setAttribute('aria-label', `${L[i]}: вариант ${j + 1}`);
         c.addEventListener('click', () => { if (c.disabled) return; ans[i] = j; chips.querySelectorAll('.chip').forEach((x, k) => x.classList.toggle('picked', k === j)); bar.hidden = ans.some(a => a === null); });
         chips.append(c);
@@ -264,7 +266,7 @@ export function runSteps(host, spec, ctx) {
       if (i < spec.parts.length - 1) await new Promise(res => { const b = button('Следующий шаг →', 'btn', () => { b.remove(); res(); }); box.append(b); b.focus({ preventScroll: true }); });
     }
     const part = sum / spec.parts.length, ok = part >= 0.999;
-    const fb = el('div', 'fb ' + (ok ? 'ok' : 'part')); fb.append(el('b', 'mark', ok ? '✓ Всё верно!' : `Верно ${Math.round(part * 100)} %`)); host.append(fb);
+    const fb = el('div', 'fb ' + (ok ? 'ok' : 'part')); fb.append(el('b', 'mark', ok ? '✓ Всё верно!' : `Верно ${Math.round(part * 100)} %`)); host.append(fb); ctx.help?.lock();
     if (!ok && TOPIC[ctx.task]) { const d = el('details', 'rule'); d.append(el('summary', null, 'Принцип: ' + TOPIC[ctx.task].title), ...TOPIC[ctx.task].rule.map(r => html('p', null, r))); fb.append(d); }
     nextBtn(fb, resolve, { correct: ok, part, conf: 2 });
   });
@@ -302,5 +304,5 @@ export function runPrinciple(host, n, again) {
 
 // цифровые клавиши 1–9 выбирают, Enter проверяет
 let keyH = null;
-function keys(onNum, onEnter) { unkeys(); keyH = e => { if (e.target.tagName === 'INPUT') return; if (onNum && /^[1-9]$/.test(e.key)) onNum(+e.key); else if (e.key === 'Enter' && onEnter) { if (onEnter() !== false) e.preventDefault(); } }; addEventListener('keydown', keyH); }
+function keys(onNum, onEnter) { unkeys(); keyH = e => { if (e.target.tagName === 'INPUT' || e.target.closest?.('.qtools') || document.querySelector('dialog[open]')) return; if (onNum && /^[1-9]$/.test(e.key)) onNum(+e.key); else if (e.key === 'Enter' && onEnter) { if (onEnter() !== false) e.preventDefault(); } }; addEventListener('keydown', keyH); }
 function unkeys() { if (keyH) removeEventListener('keydown', keyH); keyH = null; }

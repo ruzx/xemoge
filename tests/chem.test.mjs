@@ -9,6 +9,7 @@ import { build } from '../js/data/select.js';
 import { THEMES } from '../js/data/themes.js';
 import { exchange, split, cat, ani } from '../js/data/ions.js';
 import { withSeed, hash } from '../js/core/dom.js';
+import { hints } from '../js/core/hints.js';
 
 const count = side => { const o = {}; for (const [k, f] of side) for (const [e, n] of Object.entries(parseFormula(f.replace(/\^.*/, '')))) o[e] = (o[e] || 0) + n * k; return o; };
 const charge = side => side.reduce((a, [k, f]) => { const m = f.match(/\^(\d*)([+-])$/); return a + (m ? k * (+(m[1] || 1)) * (m[2] === '+' ? 1 : -1) : 0); }, 0);
@@ -41,6 +42,14 @@ test('степени окисления', () => {
   assert.deepEqual(OXBAD, []);
 });
 const OXBAD = [];
+test('«Самое главное»: уравнения уравнены', () => {
+  const src = readFileSync(new URL('../js/pages/min.js', import.meta.url), 'utf8'), eqs = [...src.matchAll(/\['([^':ω]+ = [^':ω]+)'/g)].map(m => m[1]);
+  assert.ok(eqs.length > 25, String(eqs.length)); eqs.forEach(balanced);
+});
+test('подсказка есть у каждой карточки и не выдаёт весь ответ', () => {
+  for (const it of ITEMS) { const s = withSeed('h' + it.id, () => it.make({ alone: true })); if (!s) continue; const h = hints(s);
+    assert.ok(h.tip && h.rule.length && h.start.length && !/undefined/.test(h.start.join()), it.id); if (s.answer?.length > 1) assert.ok(!h.start.join(' ').includes(' ' + s.answer + '.'), it.id); }
+});
 test('диссоциация', () => { for (const f of B.DISS) { const s = split(f); assert.ok(s, f); assert.equal(s.cn * s.cq, s.an * s.aq); assert.ok(cat(s) && ani(s)); } });
 test('молярные массы', () => { assert.equal(M('BaSO4'), 233); assert.equal(M('Ca3(PO4)2'), 310); assert.equal(M('AgCl'), 143.5); });
 
