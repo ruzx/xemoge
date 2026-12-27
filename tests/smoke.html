@@ -1,0 +1,74 @@
+<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><title>Проверка тренажёра</title>
+<style>body{font:15px system-ui;margin:12px}iframe{width:420px;height:820px;border:1px solid #999;float:right}pre{white-space:pre-wrap}</style>
+<iframe id="f"></iframe><h1>Сквозная проверка</h1><p>Проходит все 23 задания в обоих видах, домашние работы по всем темам и страницы. Настоящий прогресс не затрагивает: у проверки своё хранилище.</p><pre id="o">Идёт проверка…</pre>
+<script type="module">
+// Открыть при запущенном сервере: http://localhost:8765/tests/smoke.html
+const f = document.getElementById('f'), out = document.getElementById('o'), errs = [], wait = ms => new Promise(r => setTimeout(r, ms)), T = 'xemoge-test:';
+const clean = () => Object.keys(localStorage).filter(k => k.startsWith(T)).forEach(k => localStorage.removeItem(k));
+let W, D; const $ = s => D.querySelector(s), $$ = s => [...D.querySelectorAll(s)], btn = t => $$('button').find(b => !b.disabled && b.offsetParent && b.textContent.includes(t));
+const until = async (fn, what) => { for (let i = 0; i < 300; i++) { const v = fn(); if (v) return v; await wait(15); } throw Error('не дождались: ' + what + ' @ ' + W.location.hash); };
+const type = (i, v) => { i.value = v; i.dispatchEvent(new W.Event('input', { bubbles: true })); };
+const log = s => { out.textContent += '\n' + s; };
+const wide = what => { if (D.documentElement.scrollWidth > W.innerWidth + 1) errs.push('шире экрана: ' + what + ' ' + D.documentElement.scrollWidth); };
+async function boot(style) {
+  clean(); localStorage.setItem(T + 'settings', JSON.stringify({ style, sound: false })); localStorage.setItem(T + 'bank', '2027');
+  await new Promise(r => { f.onload = r; f.src = '../index.html?test&' + style + Math.random(); }); W = f.contentWindow; D = f.contentDocument;
+  W.addEventListener('error', e => errs.push(e.message)); W.addEventListener('unhandledrejection', e => errs.push(String(e.reason))); const ce = W.console.error; W.console.error = (...a) => { errs.push(a.join(' ')); ce(...a); };
+  await until(() => $('.start'), 'главная'); wide('главная');
+}
+const go = async (h, sel) => { W.location.hash = h; await wait(30); if (sel) await until(() => $(sel), sel + ' на ' + h); };
+function fillExam(q, s) {
+  const c = [...q.querySelectorAll('.ans input')];
+  if (s.fields) c.forEach((i, k) => type(i, s.fields[k])); else if (c.length === 1) type(c[0], s.answer); else c.forEach((i, k) => type(i, s.answer[k]));
+}
+async function examTask(n) {
+  await go('#play/t/' + n); let k = 0;
+  while (k < 40) {
+    await until(() => $('.exq') || $('.done') || btn('Понятно'), 'задание ' + n); if ($('.done')) return k;
+    if (btn('Понятно')) { btn('Понятно').click(); await wait(10); continue; }
+    const s = W.__xem.spec, q = $('.exq'); k++;
+    if (s.open) { type(q.querySelector('textarea'), 'H2O'); btn('Сравнить').click(); await wait(5); $$('.self input').forEach(c => c.click()); if (!$('.self').textContent.includes(s.pts + ' из')) errs.push('самооценка ' + s.id); }
+    else { fillExam(q, s); btn('Проверить').click(); await wait(5); if (!$('.verdict.ok')) errs.push('верный ответ не принят: ' + s.id + ' ' + s.answer); }
+    wide(s.id); btn('Дальше').click(); await wait(5);
+  }
+}
+async function classicTask(n) {
+  await go('#play/t/' + n); let k = 0, last = null;
+  for (let i = 0; i < 1500; i++) {
+    if ($('.done')) return k;
+    const s = W.__xem?.spec; let b;
+    if (b = btn('Понятно') || btn('Дальше') || btn('Следующий шаг')) { b.click(); await wait(2); continue; }
+    if (s && s !== last) { last = s; k++; wide('обычный ' + s.id); }
+    if (b = $$('.stepq').at(-1)?.querySelector('input:not(:disabled)')) { type(b, '1'); btn('OK').click(); await wait(2); continue; }
+    if (b = $('.numin input:not(:disabled)')) { const i2 = s.fields ? $$('.numin input').indexOf(b) : 0; type(b, s.fields ? s.fields[i2] : s.answer || '1'); (btn('Уверен') || btn('Проверить'))?.click(); await wait(2); if (!s.open && !$('.fb.ok')) errs.push('обычный вид: ' + s.id); continue; }
+    if ($('.coef:not(:disabled)')) { $$('.coef:not(:disabled)').forEach(c => type(c, '1')); btn('Проверить').click(); await wait(2); continue; }
+    if ($('.mchips .chip:not(:disabled)')) { $$('.mrow').forEach((r, j) => { const c = r.querySelectorAll('.chip'); if (!c[0].disabled) c[(+s.answer?.[j] || 1) - 1].click(); }); (btn('Уверен') || btn('Проверить')).click(); await wait(2); if (s.answer && !$('.fb.ok')) errs.push('обычный вид: ' + s.id); continue; }
+    const o = $$('.opt:not(:disabled)');
+    if (o.length) {
+      if (s.answer) [...s.answer].forEach(c => o[c - 1].click()); else if (o[0].classList.contains('multi')) { o[0].click(); o[1].click(); } else o[0].click();
+      const c = await until(() => btn('Уверен') || btn('Проверить'), 'кнопка проверки ' + s.id); c.click(); await wait(2); if (!s.open && !$('.fb.ok')) errs.push('обычный вид: ' + s.id + ' ' + s.answer); continue;
+    }
+    await wait(5);
+  }
+  errs.push('обычный вид застрял: ' + n);
+}
+try {
+  const { THEMES } = await import('../js/data/themes.js'), { build } = await import('../js/data/select.js');
+  await boot('oge'); let n = 0; for (let t = 1; t <= 23; t++) n += await examTask(t); log('Вид «ОГЭ»: заданий пройдено ' + n);
+  for (const t of [...THEMES.map(t => t.id), 'full']) {
+    await go('#'); await go(`#hw/1/${t}/1`, '.exq'); await wait(20); const l = build([t], 1); $$('.exq').forEach((q, k) => l[k].spec.open || fillExam(q, l[k].spec));
+    btn('Сдать').click(); btn('Всё равно')?.click(); await until(() => $('.result h1'), 'результат ' + t); const bad = $$('.verdict:not(.ok)').length; if (bad) errs.push(`${t}: не приняты верные ответы (${bad})`);
+    wide(t); await go(`#key/1/${t}/1`, '.key .exq'); wide('ключ ' + t); await go('#topic/' + t);
+  }
+  log('Домашние работы: ' + (THEMES.length + 1));
+  await go('#hw/1/carbon/2', '.exq'); btn('Бланк').click(); const i = await until(() => $('.bcells input'), 'бланк'); type(i, '123'); btn('Закрыть').click(); await wait(30);
+  if ($$('.exq')[0].querySelector('input').value !== '1') errs.push('бланк не переносит ответ');
+  btn('Таблицы').click(); await until(() => $('.overlay .ptab'), 'таблицы'); btn('Закрыть').click();
+  for (const [h, s] of [['#ref', '.stab'], ['#exam', '.timeline'], ['#progress', '.tlist'], ['#teacher', '.linkbox'], ['#topic/carbon', '.variants'], ['#t/12', '.principle'], ['#', '.start'], ['#setup=bad', '.say'], ['#r=bad', '.say']]) { await go(h, s); wide(h); }
+  $('.viewsw').click(); await wait(50); if (D.documentElement.dataset.style !== 'classic') errs.push('переключатель вида');
+  await boot('classic'); n = 0; for (let t = 1; t <= 23; t++) n += await classicTask(t) || 0; log('Обычный вид: заданий пройдено ' + n);
+  await go('#hw/1/carbon/1'); await until(() => $('.q'), 'домашняя работа в обычном виде');
+} catch (e) { errs.push(e.stack || String(e)); }
+clean(); f.src = 'about:blank';
+log(errs.length ? 'ОШИБКИ (' + errs.length + '):\n' + [...new Set(errs)].slice(0, 40).join('\n') : 'ВСЁ В ПОРЯДКЕ'); document.title = errs.length ? 'ОШИБКИ' : 'ОК';
+</script></html>
