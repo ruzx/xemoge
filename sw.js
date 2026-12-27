@@ -1,9 +1,9 @@
 // Офлайн-режим: при установке кэшируются все файлы приложения. Код и данные: сначала сеть (свежие, когда есть
 // интернет), без сети — из кэша. После изменений увеличьте VERSION, чтобы установленные копии обновились.
-const VERSION = 'himoge-v1';
+const VERSION = 'himoge-v2';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/app.js', 'js/games.js', 'js/sfx.js', 'js/core/dom.js', 'js/core/storage.js', 'js/core/srs.js', 'js/core/session.js', 'js/core/progress.js',
-  'js/data/chem.js', 'js/data/bank.js', 'js/data/gen.js', 'js/data/topics.js'];
+  'js/app.js', 'js/games.js', 'js/exam.js', 'js/paper.js', 'js/sfx.js', 'js/pages/ref.js', 'js/pages/info.js', 'js/pages/teacher.js', 'js/core/dom.js', 'js/core/links.js', 'js/core/storage.js', 'js/core/srs.js', 'js/core/session.js', 'js/core/progress.js',
+  'js/data/chem.js', 'js/data/bank.js', 'js/data/gen.js', 'js/data/topics.js', 'js/data/select.js', 'js/data/contexts.js', 'js/data/themes.js', 'js/data/names.js', 'js/data/ions.js', 'js/data/tables.js'];
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
     const cache = await caches.open(VERSION);

@@ -1,37 +1,74 @@
-// Одностраничное приложение: главная (#), тренировка (#play, #play/t/N, #mock/1, #mock/2), задание (#t/N),
-// справочник (#ref), прогресс (#progress), отчёт по ссылке (#r=…).
+// Одностраничное приложение. Адреса: главная (#), тренировка (#play, #play/t/N, #play/th/<тема>), задание (#t/N),
+// тема (#topic/<тема>), домашняя работа или полный вариант (#hw/1/<тема>/<вариант>), таблицы (#ref), об экзамене (#exam),
+// прогресс (#progress). Для учителя, без ссылок у ученика: #teacher, #key/…, #setup=…, отчёт #r=…
 import { ITEMS } from './data/gen.js';
-import { TOPICS, TOPIC, ORDER, MAX, GRADE } from './data/topics.js';
-import { ELEMENTS, EL, SOL, SOL_CATIONS, ACTIVITY, INDICATORS, shells, mainGroup, ROMAN } from './data/chem.js';
+import { THEMES, THEME } from './data/themes.js';
+import { inTheme } from './data/select.js';
+import { TOPICS, TOPIC, ORDER, MAX } from './data/topics.js';
 import * as srs from './core/srs.js';
-import { buildSession, buildTopic, buildMock, started, fade } from './core/session.js';
+import { buildSession, buildTopic, buildTheme, started, fade } from './core/session.js';
 import * as P from './core/progress.js';
-import { store, getSettings, setSettings, applyTheme, exportAll, importAll, resetAll } from './core/storage.js';
-import { el, button, $, fm, today } from './core/dom.js';
-import { RUN, runPrinciple, rich, atomSVG } from './games.js';
+import * as L from './core/links.js';
+import { getSettings, setSettings, applyTheme } from './core/storage.js';
+import { el, button, $, today, rich } from './core/dom.js';
+import { RUN, runPrinciple, classic } from './games.js';
+import { runExam } from './exam.js';
+import { viewPaper, viewKey } from './paper.js';
+import { viewRef } from './pages/ref.js';
+import { viewInfo, countdown, EXAM, plural } from './pages/info.js';
+import { viewTeacher, readSetup } from './pages/teacher.js';
 import { sfx } from './sfx.js';
 
+P.migrate(ITEMS);
 applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 const main = $('#main');
 const byId = new Map(ITEMS.map(i => [i.id, i]));
-let playing = false;
+let playing = false, leave = null;
+const oge = () => getSettings().style !== 'classic';
 
 addEventListener('hashchange', route);
 addEventListener('online', () => P.flush());
 
 function route() {
-  const h = location.hash.slice(1);
-  document.body.classList.toggle('playing', /^(play|mock)/.test(h)); playing = false; play.token = null;
+  const h = location.hash.slice(1), page = (...a) => main.replaceChildren(topbar(true), ...a);
+  document.body.classList.toggle('playing', /^(play|hw)/.test(h)); playing = false; play.token = null; leave?.(); leave = null;
+  document.querySelectorAll('dialog').forEach(d => d.close());
   scrollTo(0, 0);
   if (h.startsWith('r=')) return viewReport(P.readReport(h.slice(2)));
-  if (h === 'play') return play(buildSession(ITEMS, getSettings()), 'day');
-  if (h.startsWith('play/t/')) return play(buildTopic(ITEMS, +h.split('/')[2]), 'topic');
-  if (h.startsWith('mock/')) return play(buildMock(ITEMS, +h.split('/')[1]), 'mock' + h.split('/')[1]);
+  if (h.startsWith('setup=')) return viewSetup(readSetup(h.slice(6)));
+  if (h === 'play') return play(buildSession(ITEMS, getSettings()), 'Тренировка дня');
+  if (h.startsWith('play/t/') && TOPIC[h.split('/')[2]]) return play(buildTopic(ITEMS, +h.split('/')[2]), 'Задание ' + h.split('/')[2]);
+  if (h.startsWith('play/th/') && THEME[h.split('/')[2]]) { const t = THEME[h.split('/')[2]]; return play(buildTheme(ITEMS.filter(inTheme(t.id))), 'Тема: ' + t.title, t.el ? t.id : null); }
+  if (h.startsWith('hw/') || h.startsWith('key/')) return openLink(h);
+  if (h.startsWith('mock')) { location.replace(L.href({ themes: ['full'], v: L.nextVariant(['full']) })); return; }
   if (h.startsWith('t/')) return viewTopic(+h.split('/')[1]);
-  if (h === 'ref') return viewRef();
+  if (h.startsWith('topic/') && THEME[h.split('/')[1]]) return viewTheme(THEME[h.split('/')[1]]);
+  if (h === 'ref') return page(viewRef());
+  if (h === 'exam') return page(viewInfo());
+  if (h === 'teacher') return page(viewTeacher());
   if (h === 'progress') return viewProgress();
   viewHome();
+}
+/** домашняя работа по ссылке: в виде «как на ОГЭ» – лист с бланком, в обычном виде – те же задания по одному */
+async function openLink(h) {
+  const p = L.parse(h), token = Symbol(); play.token = token;
+  if (!p) return viewHome();
+  const host = el('main', 'wrap wide paperwrap', el('p', 'meta', 'Загрузка…'));
+  const err = () => { host.replaceChildren(el('p', 'say', 'Не удалось открыть задания. Проверь интернет и обнови страницу.')); main.replaceChildren(topbar(true), host); };
+  try {
+    if (h.startsWith('key/')) { main.replaceChildren(topbar(true), host); return await viewKey(host, p); }
+    if (oge()) { main.replaceChildren(topbar(true), host); playing = true; const off = await viewPaper(host, p); if (play.token === token) leave = off; else off(); return; }
+    const list = await L.load(p); if (play.token === token) play(list, `Вариант: ${L.title(p.themes)}, № ${p.v}`, null, p);
+  } catch (e) { console.error(e); err(); }
+}
+/** подключение отчётов по ссылке от учителя: ученик видит, что именно включается */
+function viewSetup(o) {
+  const w = el('main', 'wrap'); history.replaceState(null, '', '#');
+  if (!o?.hook) w.append(el('p', 'say', 'Ссылка подключения не подходит. Попроси учителя прислать её ещё раз.'));
+  else w.append(el('h1', null, 'Отправлять результаты учителю?'), el('p', null, 'После каждого занятия учитель получит: имя, дату, число верных ответов, время, прогноз балла и слабые задания. Сами ответы не отправляются.'), el('p', null, 'Имя: ', el('b', null, o.name || 'не указано')),
+    el('div', 'row', button('Да, отправлять', 'btn primary', () => { setSettings({ name: o.name, hook: o.hook }); location.hash = '#'; route(); }), button('Нет', 'btn', () => { location.hash = '#'; route(); })), el('p', 'meta', 'Отключить можно в любой момент в настройках.'));
+  main.replaceChildren(topbar(true), w);
 }
 
 // ——— шапка ———
@@ -41,39 +78,54 @@ function topbar(back) {
   if (back) { const a = el('a', 'btn ghost icon', '←'); a.href = '#'; a.setAttribute('aria-label', 'На главную'); bar.append(a); }
   const brand = el('a', 'brand'); brand.href = '#'; brand.innerHTML = '<img src="icons/icon.svg" alt="" width="30" height="30"><b>ХимОГЭ</b>'; bar.append(brand);
   bar.append(el('span', 'grow'));
+  const sw = button('', 'btn ghost viewsw', () => { setSettings({ style: oge() ? 'classic' : 'oge' }); applyTheme(); route(); });
+  sw.append(el('span', 'long', 'Вид: '), oge() ? 'ОГЭ' : 'обычный', el('span', 'sw' + (oge() ? ' on' : ''))); sw.title = 'Переключить вид: как на экзамене или обычный'; sw.setAttribute('aria-label', `Вид: ${oge() ? 'как на ОГЭ' : 'обычный'}. Переключить`);
   const lvl = el('a', 'lvl'); lvl.href = '#progress'; lvl.title = `${P.xp()} XP`;
   lvl.append(el('span', 'lvname', lv.name), el('span', 'xpbar', el('i')));
   lvl.querySelector('i').style.width = Math.round(lv.pct * 100) + '%';
-  bar.append(lvl, button('⚙', 'btn ghost icon', openSettings));
+  bar.append(sw); if (!oge()) bar.append(lvl); bar.append(button('⚙', 'btn ghost icon', openSettings));
   bar.lastChild.setAttribute('aria-label', 'Настройки');
   return bar;
 }
-const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; };
 
 // ——— главная ———
 function viewHome() {
   const f = P.forecast(ITEMS); const s = getSettings();
   const next = ORDER.find(n => !started(ITEMS, n));
   const wrap = el('main', 'wrap');
+  const left = countdown(), full = L.nextVariant(['full']);
+  const when = link('#exam', 'when', ''); when.append(el('b', null, left ? `До ОГЭ по химии ${left}` : 'ОГЭ по химии'), el('span', 'meta', `${EXAM.text}. Даты, план и советы`)); wrap.append(when);
   const start = el('a', 'start'); start.href = '#play';
   start.innerHTML = `<span class="play">▶</span><span><b>Тренировка дня</b><span class="meta">≈ ${s.minutes} мин${next ? ` · новое: задание ${next}, «${TOPIC[next].title}»` : ' · повторение и слабые места'}</span></span>`;
   wrap.append(start);
+  wrap.append(el('div', 'row tiles2', link(L.href({ themes: ['full'], v: full }), 'btn', `Полный вариант ОГЭ № ${full}`), link('#ref', 'btn', 'Таблицы с экзамена'), link('#exam', 'btn', 'Об экзамене'), link('#progress', 'btn', 'Мой прогресс')));
   wrap.append(forecastCard(f.score, f.grade));
-  wrap.append(el('div', 'row tiles2',
-    link('#mock/1', 'btn', '📝 Пробный вариант: часть 1'), link('#mock/2', 'btn', '🧪 Часть 2 (задания 20–23)'),
-    link('#ref', 'btn', '📚 Справочник'), link('#progress', 'btn', '📈 Прогресс и отчёт')));
-  wrap.append(el('h2', null, 'Карта заданий'));
-  wrap.append(el('p', 'meta', 'Цвет и процент показывают, насколько уверенно решается задание сейчас. Нажми на задание, чтобы прочитать принцип и потренировать только его.'));
+  wrap.append(el('h2', null, 'Темы'), el('p', 'meta', 'Прошли тему на уроке – открой её и реши вариант.'));
+  wrap.append(el('div', 'themes', ...THEMES.map(t => { const n = L.nextVariant([t.id]) - 1, a = link('#topic/' + t.id, 'theme', ''); a.append(el('b', null, t.title), el('span', 'meta', n ? `решено вариантов: ${n}` : 'вариант 1')); return a; })));
+  wrap.append(el('h2', null, 'Задания 1–23'));
+  wrap.append(el('p', 'meta', 'Процент показывает, насколько уверенно задание решается сейчас.'));
   wrap.append(taskMap(f.per));
-  wrap.append(el('p', 'meta foot', 'Структура и баллы — по спецификации ФИПИ ОГЭ 2026 (химия). Прогресс хранится только в этом браузере.'));
+  wrap.append(el('p', 'meta foot', 'Формат и баллы по демоверсии и спецификации ФИПИ 2027 года. Прогресс хранится в этом браузере.'));
   main.replaceChildren(topbar(), wrap);
+}
+/** страница темы: варианты с постоянными заданиями и короткая тренировка */
+function viewTheme(t) {
+  const w = el('main', 'wrap'), next = L.nextVariant([t.id]), n = ITEMS.filter(inTheme(t.id)).length;
+  w.append(el('h1', null, t.title), el('p', 'meta', t.el ? 'Все типы заданий ОГЭ на вещества этой темы.' : `Задания ОГЭ № ${t.tasks.join(', ')}.`),
+    el('div', 'row', link(L.href({ themes: [t.id], v: next }), 'btn primary', `Решать вариант ${next}`), link('#play/th/' + t.id, 'btn', 'Короткая тренировка, 10 заданий')));
+  const g = el('div', 'variants');
+  for (let v = 1; v <= Math.max(8, next + 3); v++) { const p = { ed: L.EDITION, themes: [t.id], v }, r = L.results.get(p), a = link(L.href(p), 'variant' + (r ? ' done' : L.draft.get(p) ? ' open' : ''), ''); a.append(el('b', null, String(v)), el('span', 'meta', r ? `${r.p} из ${r.max}` : L.draft.get(p) ? 'начат' : 'новый')); g.append(a); }
+  w.append(el('h2', null, 'Варианты'), g, el('p', 'meta', `В теме ${n} ${plural(n, 'карточка', 'карточки', 'карточек')}. Номер варианта всегда открывает одни и те же задания.`));
+  if (t.el) w.append(el('h2', null, 'Как решать'), el('div', 'chips', ...[7, 8, 9, 10, 12, 14, 17, 21, 22, 23].map(k => link('#t/' + k, 'chip', `№ ${k} ${TOPIC[k].title}`))));
+  else w.append(el('h2', null, 'Как решать'), el('div', 'chips', ...t.tasks.map(k => link('#t/' + k, 'chip', `№ ${k} ${TOPIC[k].title}`))));
+  main.replaceChildren(topbar(true), w);
 }
 const link = (href, cls, text) => { const a = el('a', cls, text); a.href = href; return a; };
 function forecastCard(score, grade, small) {
   const c = el('div', 'card forecast');
-  c.innerHTML = `<div class="fc-top"><span class="meta">Прогноз на ОГЭ</span><span class="fc-score"><b>${score}</b> / ${MAX}</span>${score ? `<span class="grade g${grade}">«${grade}»</span>` : '<span class="meta">начни тренировку — появится прогноз</span>'}</div>
+  c.innerHTML = `<div class="fc-top"><span class="meta">Прогноз на ОГЭ</span><span class="fc-score"><b>${score}</b> / ${MAX}</span>${score ? `<span class="grade g${grade}">«${grade}»</span>` : '<span class="meta">появится после первой тренировки</span>'}</div>
     <div class="scale"><i style="width:${Math.round(100 * score / MAX)}%"></i>${[10, 21, 31].map(v => `<span class="tick" style="left:${100 * v / MAX}%"><em>${v}</em></span>`).join('')}</div>
-    ${small ? '' : `<p class="meta">«3» — от 10 баллов, «4» — от 21, «5» — от 31. Прогноз растёт, когда задания решаются верно и без долгих перерывов.</p>`}`;
+    ${small ? '' : `<p class="meta">«3» от 10 баллов, «4» от 21, «5» от 31 (шкала 2026 года). Прогноз растёт, когда решаешь верно и без долгих перерывов.</p>`}`;
   return c;
 }
 function taskMap(per) {
@@ -102,28 +154,28 @@ function viewTopic(n) {
   const card = el('div', 'principle');
   for (const r of t.rule) { const p = el('p'); p.innerHTML = rich(r); card.append(p); }
   const ex = el('div', 'ex'); ex.innerHTML = '<b>Пример.</b> ' + rich(t.example); card.append(ex);
-  const tip = el('p', 'tip'); tip.innerHTML = '💡 ' + rich(t.tip); card.append(tip);
+  const tip = el('p', 'tip'); tip.innerHTML = rich(t.tip); card.append(tip);
   wrap.append(card);
   const all = ITEMS.filter(i => i.task === n), seen = all.filter(i => srs.seen(i.id)).length;
   wrap.append(el('p', 'meta', `Владение: ${Math.round(P.mastery(ITEMS, n) * 100)} % · встречено ${seen} из ${all.length} ${plural(all.length, 'карточки', 'карточек', 'карточек')}.`));
-  wrap.append(el('div', 'row', link(`#play/t/${n}`, 'btn primary', '▶ Тренировать это задание'), link('#', 'btn ghost', 'На главную')));
+  wrap.append(el('div', 'row', link(`#play/t/${n}`, 'btn primary', 'Тренировать это задание'), link('#', 'btn ghost', 'На главную')));
   main.replaceChildren(topbar(true), wrap);
 }
 
 // ——— тренировка ———
-async function play(queue, mode) {
+async function play(queue, mode, focus = null, paper = null) {
   playing = true;
   const token = Symbol(); play.token = token;
   queue = queue.filter(e => e.learn || e.item);
   const bar = el('div', 'progress', el('div', 'pbar'));
   const top = el('header', 'topbar'); const x = link('#', 'btn ghost icon', '✕'); x.setAttribute('aria-label', 'Закончить');
-  const combo = el('span', 'combo'); const xpS = el('span', 'xpgain', '+0 XP');
-  top.append(x, bar, combo, xpS);
-  const stage = el('main', 'wrap task');
+  const combo = el('span', 'combo'); const xpS = el('span', 'xpgain', '+0 XP'), ex = oge();
+  top.append(x, bar); if (!ex) top.append(combo, xpS);
+  const stage = el('main', 'wrap task' + (ex ? ' oge' : ''));
   main.replaceChildren(top, stage);
   const f0 = P.forecast(ITEMS).score, xp0 = P.xp();
-  let k = 0, n = 0, right = 0, streak = 0, gained = 0; const requeued = new Set(); const mockRes = [];
-  if (!queue.length) stage.append(el('p', 'say', 'Сейчас нечего повторять — загляни завтра или выбери задание на карте.'));
+  let k = 0, n = 0, right = 0, streak = 0, gained = 0; const requeued = new Set(); let got = 0, max = 0;
+  if (!queue.length) stage.append(el('p', 'say', 'Сейчас нечего повторять. Загляни завтра или выбери тему.'));
   while (k < queue.length) {
     if (play.token !== token) return;
     bar.firstChild.style.width = (100 * k / queue.length) + '%';
@@ -131,46 +183,44 @@ async function play(queue, mode) {
     window.__xem = { entry: e, k };
     if (e.learn) { await runPrinciple(stage, e.learn); k++; continue; }
     const it = e.item;
-    let spec = null; try { spec = it.make(); } catch (err) { console.error(it.id, err); }
+    let spec = e.spec; try { spec ||= it.make({ focus, alone: true }); } catch (err) { console.error(it.id, err); }
     if (!spec) { k++; continue; }
     window.__xem.spec = spec;
-    const ctx = { task: it.task, again: e.again, level: mode.startsWith('mock') ? 3 : fade.get(it.id) };
+    const ctx = { task: it.task, again: e.again, level: fade.get(it.id) };
     const t0 = Date.now();
-    const r = await RUN[spec.type](stage, spec, ctx);
+    const old = ex ? null : classic(spec), r = ex ? await runExam(stage, spec, ctx) : await RUN[old.type](stage, old, ctx);
     if (play.token !== token) return;
     const secs = (Date.now() - t0) / 1000;
     if (!e.again) {
       n++; if (r.correct) right++;
-      grade(it, r, spec); P.logAnswer(r.correct, secs);
-      if (spec.steps) fade.set(it.id, fade.get(it.id) + (r.correct ? 1 : -1));
+      if (srsOk(it)) grade(it, r, spec); P.logAnswer(r.correct, secs);
+      got += r.pts ?? points(it.task, r); max += TOPIC[it.task].pts;
+      if (old?.steps) fade.set(it.id, fade.get(it.id) + (r.correct ? 1 : -1));
     }
     streak = r.correct ? streak + 1 : 0;
     let g = r.correct ? 10 + (r.conf === 3 ? 3 : 0) + Math.min(10, streak >= 3 ? 2 * (streak - 2) : 0) : r.part > 0 ? 5 : 2;
     if (TOPIC[it.task].pts >= 3) g *= 2;
-    if (P.addXP(g)) { sfx('level'); toast(`Новое звание: ${P.level().name}!`); }
+    if (P.addXP(g) && !ex) { sfx('level'); toast(`Новое звание: ${P.level().name}!`); }
     gained += g; xpS.textContent = `+${gained} XP`;
     combo.textContent = streak >= 3 ? `🔥 ×${streak}` : '';
-    if (mode.startsWith('mock')) mockRes.push({ n: it.task, pts: points(it.task, r) });
-    else if (!r.correct && !requeued.has(it.id)) { requeued.add(it.id); queue.splice(Math.min(queue.length, k + 4), 0, { item: it, again: true }); }
+    if (!paper && !r.correct && !requeued.has(it.id)) { requeued.add(it.id); queue.splice(Math.min(queue.length, k + 4), 0, { item: it, again: true }); }
     k++; scrollTo(0, 0);
   }
   bar.firstChild.style.width = '100%';
   playing = false;
   const f1 = P.forecast(ITEMS);
-  P.queueSend(ITEMS, { mode, answered: n, correct: right, ...(mockRes.length ? { mockPoints: mockRes.reduce((a, r) => a + r.pts, 0) } : {}) });
+  if (paper) L.results.set(paper, { p: got, max, at: Date.now() });
+  P.queueSend(ITEMS, { mode, answered: n, correct: right, points: got, max });
   const done = el('div', 'done');
-  done.append(el('div', 'big-emoji', n && right / n >= 0.8 ? '🏆' : '⚗️'), el('h2', null, 'Тренировка завершена!'));
-  if (mockRes.length) {
-    const got = mockRes.reduce((a, r) => a + r.pts, 0), max = mockRes.reduce((a, r) => a + TOPIC[r.n].pts, 0);
-    done.append(el('p', 'say', `Пробный вариант: ${got} из ${max} баллов.`));
-    const tbl = el('div', 'mockres'); for (const r of mockRes) tbl.append(el('span', r.pts === TOPIC[r.n].pts ? 'ok' : r.pts ? 'part' : 'bad', `№${r.n}: ${r.pts}/${TOPIC[r.n].pts}`)); done.append(tbl);
-  }
-  if (n) done.append(el('p', 'say', `Ответов: ${n}, верно с первого раза: ${right} (${Math.round(100 * right / n)} %). Опыт: +${P.xp() - xp0} XP.`));
+  done.append(el('h2', null, 'Готово'));
+  if (paper) done.append(el('p', 'say', `Результат: ${got} из ${max} баллов.`));
+  if (n) done.append(el('p', 'say', `Ответов: ${n}, верно с первого раза: ${right} (${Math.round(100 * right / n)} %).${ex ? '' : ` Опыт: +${P.xp() - xp0} XP.`}`));
   done.append(forecastCard(f1.score, f1.grade, true));
   if (f1.score > f0) done.append(el('p', 'meta', `Прогноз вырос на ${f1.score - f0} ${plural(f1.score - f0, 'балл', 'балла', 'баллов')}.`));
-  done.append(el('div', 'row', link('#', 'btn primary', 'На главную'), link('#progress', 'btn', 'Прогресс')));
+  done.append(el('div', 'row', link('#', 'btn primary', 'На главную'), link('#progress', 'btn', 'Мой прогресс')));
   stage.replaceChildren(done);
 }
+const srsOk = it => byId.has(it.id);
 function points(n, r) {
   const p = TOPIC[n].pts;
   if (r.correct) return p;
@@ -180,50 +230,12 @@ function points(n, r) {
 }
 function grade(it, r, spec) {
   let g;
-  if (spec.type === 'steps') g = r.part >= 0.999 ? 3 : r.part >= 0.6 ? 2 : 1;
+  if (spec.open) g = r.part >= 0.999 ? 3 : r.part >= 0.6 ? 2 : 1;
   else if (r.correct) g = r.conf === 1 ? 2 : (r.conf === 3 && (srs.card(it.id)?.reps || 0) >= 2 && !r.guided ? 4 : 3);
   else g = r.part >= 0.5 ? 2 : 1;
   srs.grade(it.id, g, { overconfident: !!r.overconfident });
 }
 function toast(msg) { const t = el('div', 'toast', msg); document.body.append(t); setTimeout(() => t.remove(), 3000); }
-
-// ——— справочник ———
-function viewRef() {
-  const wrap = el('main', 'wrap wide');
-  wrap.append(el('h1', null, 'Справочник'), el('p', 'meta', 'Такие же таблицы выдают на экзамене. Нажми на элемент — увидишь строение атома.'));
-  wrap.append(el('h2', null, 'Периодическая система'));
-  const pt = el('div', 'ptable');
-  for (const e of ELEMENTS) {
-    const b = button('', `pel ${e.type}`); b.style.gridColumn = e.group; b.style.gridRow = e.period;
-    b.innerHTML = `<small>${e.z}</small><b>${e.s}</b><small>${String(e.A).replace('.', ',')}</small><span>${e.name}</span>`;
-    b.addEventListener('click', () => showEl(e)); pt.append(b);
-  }
-  for (let g = 1; g <= 18; g++) { const h = el('span', 'gh', String(g)); h.style.gridColumn = g; h.style.gridRow = 7; pt.append(h); }
-  const scroller = el('div', 'scroll', pt); wrap.append(scroller);
-  const info = el('div', 'card elinfo'); info.hidden = true; wrap.append(info);
-  function showEl(e) {
-    const sh = shells(e.z), g = mainGroup(e);
-    info.hidden = false;
-    info.innerHTML = `<h3>${e.s} — ${e.name}</h3><p>Z = ${e.z}, Ar = ${String(e.A).replace('.', ',')}, ${e.period}-й период, группа ${e.group}${g ? ` (${ROMAN[g]}A)` : ' (побочная подгруппа)'}, ${e.type === 'm' ? 'металл' : e.type === 'n' ? 'неметалл' : 'благородный газ'}${e.en ? `, ЭО ${String(e.en).replace('.', ',')}` : ''}.</p>` +
-      (sh ? `<p>Электроны по слоям: ${sh.join(', ')}</p><div class="pic">${atomSVG(sh, e.z)}</div>` : '');
-    info.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-  wrap.append(el('h2', null, 'Растворимость в воде'));
-  const tb = el('table', 'sol'); const hr = el('tr', null, el('th'));
-  SOL_CATIONS.forEach(c => { const th = el('th'); th.textContent = fm(c); hr.append(th); }); tb.append(hr);
-  for (const [an, row] of Object.entries(SOL)) {
-    const tr = el('tr'); const th = el('th'); th.textContent = fm(an); tr.append(th);
-    row.split(' ').forEach(v => tr.append(el('td', 's' + ({ 'Р': 'r', 'М': 'm', 'Н': 'n', '—': 'x' }[v]), v))); tb.append(tr);
-  }
-  wrap.append(el('div', 'scroll', tb), el('p', 'meta', 'Р — растворимо, М — малорастворимо, Н — нерастворимо, «—» — не существует или разлагается водой. В разных изданиях отдельные клетки могут отличаться: на экзамене смотри выданную таблицу.'));
-  wrap.append(el('h2', null, 'Ряд активности металлов'));
-  const act = el('div', 'act'); ACTIVITY.forEach(s => act.append(el('span', s === 'H' ? 'h' : '', s === 'H' ? '(H₂)' : s))); wrap.append(act);
-  wrap.append(el('p', 'meta', 'Металлы левее водорода вытесняют его из разбавленных кислот (кроме HNO₃). Каждый металл вытесняет из раствора соли металлы, стоящие правее.'));
-  wrap.append(el('h2', null, 'Индикаторы'));
-  const it = el('table', 'sol ind'); it.append(el('tr', null, el('th', null, 'Индикатор'), el('th', null, 'кислая'), el('th', null, 'нейтральная'), el('th', null, 'щелочная')));
-  INDICATORS.forEach(r => it.append(el('tr', null, ...r.map((c, i) => el(i ? 'td' : 'th', null, c))))); wrap.append(it);
-  main.replaceChildren(topbar(true), wrap);
-}
 
 // ——— прогресс и отчёт ———
 function viewProgress() {
@@ -231,31 +243,14 @@ function viewProgress() {
   const wrap = el('main', 'wrap');
   wrap.append(el('h1', null, 'Прогресс'));
   wrap.append(...progressBody(snap));
-  wrap.append(el('h2', null, 'Отчёт для родителей или учителя'));
-  wrap.append(el('p', 'meta', 'Ссылка открывает этот же отчёт на любом устройстве (только просмотр). Данные зашиты в саму ссылку и никуда не загружаются.'));
-  const link1 = P.reportLink(snap);
-  const status = el('p', 'meta');
-  wrap.append(el('div', 'row',
-    button('📤 Отправить отчёт', 'btn primary', async () => {
-      const text = P.reportText(snap) + '\n\nПодробно: ' + link1;
-      if (navigator.share) { try { await navigator.share({ title: 'ХимОГЭ — отчёт', text }); return; } catch { /* отмена */ } }
-      copy(text, status);
-    }),
-    button('Скопировать текст', 'btn', () => copy(P.reportText(snap) + '\n\nПодробно: ' + link1, status))), status);
-  const s = getSettings();
-  wrap.append(el('p', 'meta', s.hook ? `Автоотправка включена: после каждой тренировки сводка уходит в таблицу.${store.get('outbox', []).length ? ` В очереди: ${store.get('outbox', []).length}.` : ''}` : 'Автоотправка выключена. Её можно включить в настройках (⚙ → «Адрес для автоотчёта»).'));
   main.replaceChildren(topbar(true), wrap);
-}
-function copy(text, status) {
-  (navigator.clipboard?.writeText(text) || Promise.reject()).then(() => { status.textContent = 'Скопировано. Вставь в мессенджер или письмо.'; })
-    .catch(() => { const ta = el('textarea', 'copybox'); ta.value = text; status.replaceChildren('Выдели и скопируй:', ta); ta.select(); });
 }
 function progressBody(snap) {
   const out = [];
   out.push(forecastCard(snap.score, snap.grade));
   const mins = Math.round(snap.tot[0] / 60), acc = snap.tot[1] ? Math.round(100 * snap.tot[2] / snap.tot[1]) : 0;
   const daysN = snap.d.length;
-  out.push(el('div', 'stats', stat(mins, 'минут всего'), stat(snap.tot[1], 'ответов'), stat(acc + '%', 'верных'), stat(daysN, plural(daysN, 'день', 'дня', 'дней') + ' с занятиями'), stat(snap.xp, 'XP · ' + P.level(snap.xp).name)));
+  out.push(el('div', 'stats', stat(mins, 'минут всего'), stat(snap.tot[1], 'ответов'), stat(acc + '%', 'верных'), stat(daysN, plural(daysN, 'день', 'дня', 'дней') + ' с занятиями'), ...(oge() ? [] : [stat(snap.xp, 'XP · ' + P.level(snap.xp).name)])));
   // календарь за 6 недель
   out.push(el('h2', null, 'Активность за 6 недель'));
   const cal = el('div', 'cal'); const map = Object.fromEntries(snap.d.map(r => [r[0], r]));
@@ -265,13 +260,13 @@ function progressBody(snap) {
     const m = r ? Math.round(r[1] / 60) : 0;
     const c = el('span', 'day l' + (m === 0 ? 0 : m < 10 ? 1 : m < 20 ? 2 : 3)); c.title = `${d.toLocaleDateString('ru-RU')}: ${m} мин${r ? `, ${r[2]} ответов, ${r[3]} верно` : ''}`; cal.append(c);
   }
-  out.push(cal, el('p', 'meta', 'Каждый квадрат — день: чем темнее, тем дольше занятие (до 10, 20 и больше минут). Наведи или нажми, чтобы увидеть детали.'));
+  out.push(cal, el('p', 'meta', 'Каждый квадрат – день: чем темнее, тем дольше занятие.'));
   out.push(el('h2', null, 'По заданиям'));
   const list = el('div', 'tlist');
   TOPICS.forEach((t, i) => {
     const m = snap.t[i];
     const row = el('div', 'trow' + (snap.seen[i] ? '' : ' fresh'));
-    row.innerHTML = `<span class="n">${t.n}</span><span class="nm">${t.title}<small class="meta"> · ${snap.seen[i]}/${snap.total[i]} карточек</small></span><span class="bar"><i style="width:${m}%"></i></span><span class="v">${snap.seen[i] ? m + '%' : '—'}</span>`;
+    row.innerHTML = `<span class="n">${t.n}</span><span class="nm">${t.title}<small class="meta"> · ${snap.seen[i]}/${snap.total[i]} карточек</small></span><span class="bar"><i style="width:${m}%"></i></span><span class="v">${snap.seen[i] ? m + '%' : '–'}</span>`;
     list.append(row);
   });
   out.push(list);
@@ -291,37 +286,22 @@ function viewReport(snap) {
 
 // ——— настройки ———
 function openSettings() {
-  const s = getSettings();
-  const d = el('dialog', 'settings');
+  const s = getSettings(), d = el('dialog', 'settings');
   d.innerHTML = `<form method="dialog"><h2>Настройки</h2>
-    <label>Имя ученика (для отчёта) <input name="name" maxlength="40"></label>
+    <label>Вид <select name="look"><option value="oge">Как на ОГЭ</option><option value="classic">Обычный</option></select></label>
     <label>Длина тренировки <select name="minutes"><option value="10">10 минут</option><option value="15">15 минут</option><option value="20">20 минут</option><option value="30">30 минут</option></select></label>
-    <label>Порядок <select name="start"><option value="order">С основ: новые задания по одному</option><option value="all">Быстрее: по два новых задания</option></select></label>
     <label>Тема <select name="theme"><option value="auto">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
     <label class="check"><input type="checkbox" name="sound"> Звуки</label>
-    <label>Адрес для автоотчёта (необязательно) <input name="hook" type="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
-    <p class="meta">Если указать адрес веб-приложения Google Apps Script, после каждой тренировки сюда уходит короткая сводка (без интернета — позже). Инструкция — в файле «Автоотчёт для родителей.md».</p>
-    <p class="row"><button type="button" class="btn ghost" data-a="export">Сохранить прогресс в файл</button>
-      <label class="btn ghost">Загрузить из файла<input type="file" accept=".json" hidden data-a="import"></label>
-      <button type="button" class="btn ghost" data-a="reset">Сбросить прогресс</button></p>
+    <label class="check hookline"><input type="checkbox" name="send" checked> Отправлять результаты учителю</label>
     <p class="row"><button class="btn primary" value="save">Готово</button></p></form>`;
-  const f = d.querySelector('form');
-  f.name.value = s.name; f.minutes.value = s.minutes; f.start.value = s.start; f.theme.value = s.theme; f.sound.checked = s.sound; f.hook.value = s.hook;
+  const f = d.querySelector('form'), g = n => f.elements[n];
+  g('look').value = s.style; g('minutes').value = s.minutes; g('theme').value = s.theme; g('sound').checked = s.sound; if (!s.hook) d.querySelector('.hookline').remove();
   d.addEventListener('close', () => {
-    setSettings({ name: f.name.value.trim(), minutes: +f.minutes.value, start: f.start.value, theme: f.theme.value, sound: f.sound.checked, hook: f.hook.value.trim() });
-    applyTheme(); d.remove(); if (!playing) route(); P.flush();
-  });
-  d.querySelector('[data-a=export]').addEventListener('click', () => {
-    const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(exportAll())], { type: 'application/json' })); a.download = `himoge-progress-${today()}.json`; a.click();
-  });
-  d.querySelector('[data-a=import]').addEventListener('change', async e => {
-    try { importAll(JSON.parse(await e.target.files[0].text())); srs.reload(); alertMsg('Прогресс загружен.'); } catch { alertMsg('Не удалось прочитать файл.'); }
-  });
-  d.querySelector('[data-a=reset]').addEventListener('click', e => {
-    const b = e.target; if (b.dataset.sure) { resetAll(); srs.reload(); b.textContent = 'Сброшено'; } else { b.dataset.sure = 1; b.textContent = 'Точно сбросить? Нажми ещё раз'; }
+    d.remove(); if (!d.returnValue) return;
+    setSettings({ style: g('look').value, minutes: +g('minutes').value, theme: g('theme').value, sound: g('sound').checked, ...(s.hook && !g('send').checked ? { hook: '' } : {}) });
+    applyTheme(); if (!playing || g('look').value !== s.style) route(); P.flush();
   });
   document.body.append(d); d.showModal();
-  function alertMsg(m) { f.querySelector('.meta').textContent = m; }
 }
 
 // ——— офлайн и установка ———

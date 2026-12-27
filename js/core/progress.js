@@ -51,20 +51,27 @@ export function snapshot(items) {
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 export const reportLink = snap => location.href.split('#')[0].split('?')[0] + '#r=' + b64e(JSON.stringify(snap));
-export function readReport(hash) { try { return JSON.parse(b64d(hash)); } catch { return null; } }
+/** отчёт приходит из ссылки, поэтому всё приводим к числам и коротким строкам */
+export function readReport(hash) {
+  try {
+    const o = JSON.parse(b64d(hash)), n = x => Math.max(0, Math.round(+x) || 0), list = a => TOPICS.map((_, i) => n(a?.[i]));
+    return { v: 1, name: String(o.name || '').slice(0, 40), at: n(o.at) || Date.now(), score: Math.min(MAX, n(o.score)), grade: Math.min(5, Math.max(2, n(o.grade))), max: MAX, xp: n(o.xp), t: list(o.t).map(x => Math.min(100, x)), seen: list(o.seen), total: list(o.total),
+      d: (Array.isArray(o.d) ? o.d : []).slice(-42).filter(r => /^\d{4}-\d\d-\d\d$/.test(r?.[0])).map(r => [r[0], n(r[1]), n(r[2]), n(r[3])]), tot: [0, 1, 2].map(i => n(o.tot?.[i])) };
+  } catch { return null; }
+}
 
 export function reportText(snap) {
   const mins = Math.round(snap.tot[0] / 60), acc = snap.tot[1] ? Math.round(100 * snap.tot[2] / snap.tot[1]) : 0;
   const week = snap.d.filter(([k]) => (Date.now() - new Date(k).getTime()) < 7 * 864e5);
   const wm = Math.round(week.reduce((a, r) => a + r[1], 0) / 60);
   const weak = TOPICS.map((t, i) => [t, snap.t[i]]).filter(([, m]) => m < 50).sort((a, b) => a[1] - b[1]).slice(0, 4);
-  return [`ОГЭ химия — отчёт${snap.name ? ' (' + snap.name + ')' : ''} от ${new Date(snap.at).toLocaleDateString('ru-RU')}`,
+  return [`ОГЭ химия – отчёт${snap.name ? ' (' + snap.name + ')' : ''} от ${new Date(snap.at).toLocaleDateString('ru-RU')}`,
     `Прогноз: ${snap.score} из ${snap.max} баллов → оценка «${snap.grade}»`,
     `За 7 дней: ${wm} мин, дней с занятиями: ${week.length}. Всего: ${mins} мин, ${snap.tot[1]} ответов, ${acc} % верных.`,
     weak.length ? `Слабые места: ${weak.map(([t, m]) => `№${t.n} ${t.title} (${m} %)`).join('; ')}` : 'Слабых мест нет.'].join('\n');
 }
 
-// ——— автоотправка (например, в Google Таблицу через Apps Script). Без сети — ждёт в очереди. ———
+// ——— автоотправка (например, в Google Таблицу через Apps Script). Без сети – ждёт в очереди. ———
 export function queueSend(items, extra = {}) {
   const hook = getSettings().hook; if (!hook) return;
   const snap = snapshot(items);
@@ -84,4 +91,16 @@ export async function flush() {
     catch { left.push(m); }
   }
   store.set('outbox', left);
+}
+
+// ——— переход на формат 2027 года: прогресс старых карточек переносится на новые карточки того же задания ———
+const OLD_TASK = { 12: 17, 17: 12, 19: 16 };
+export function migrate(items) {
+  if (store.get('bank', 0) >= 2027) return;
+  store.set('bank', 2027);
+  const db = store.get('srs', {}), ids = new Set(items.map(i => i.id)), old = Object.keys(db).filter(k => !ids.has(k)); if (!old.length) return;
+  store.set('srs_before_2027', db); const next = {}, used = {};
+  for (const k of Object.keys(db)) if (ids.has(k)) next[k] = db[k];
+  for (const k of old) { const t = +k.match(/^t(\d+)/)?.[1], n = OLD_TASK[t] || t, free = items.filter(i => i.task === n && !next[i.id]); if (free.length && (used[n] = (used[n] || 0) + 1) <= 12) next[free[0].id] = db[k]; }
+  store.set('srs', next); srs.reload();
 }

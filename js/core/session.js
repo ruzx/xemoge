@@ -69,10 +69,13 @@ export function buildTopic(items, n, now = Date.now()) {
   return q;
 }
 
-/** пробный вариант: часть 1 (1–19) или часть 2 (20–23), по одной карточке на задание, без подсказок по шагам */
-export function buildMock(items, part) {
-  const nums = part === 2 ? [20, 21, 22, 23] : Array.from({ length: 19 }, (_, k) => k + 1);
-  return nums.map(n => { const all = items.filter(i => i.task === n); return { item: all[Math.floor(Math.random() * all.length)], mock: true }; });
+/** короткая тренировка по теме: сначала то, что пора повторить, потом новое; по одному заданию каждого номера */
+export function buildTheme(items, now = Date.now(), n = 10) {
+  const w = i => !srs.seen(i.id) ? 1 : srs.isDue(i.id, now) ? 0 : 2, by = new Map(), out = [];
+  for (const i of shuffle(items.filter(i => i.task < 20)).sort((a, b) => w(a) - w(b))) by.set(i.task, [...(by.get(i.task) || []), i]);
+  const q = shuffle([...by.values()]);
+  while (out.length < n && q.some(l => l.length)) for (const l of q) if (l.length && out.length < n) out.push({ item: l.shift() });
+  return out;
 }
 
 /** уровень «затухания» подсказок для расчётов: 0, 1 — по шагам, 2+ — только ответ */

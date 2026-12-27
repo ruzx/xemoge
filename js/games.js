@@ -1,18 +1,16 @@
 // Отрисовка всех типов вопросов. Каждый run*(host, spec, opts) возвращает Promise с результатом
 // { correct, part (0…1, доля верного), conf (1 наугад · 2 думаю · 3 уверен), overconfident }.
-import { el, button, shuffle, tx } from './core/dom.js';
+import { el, button, shuffle, rich } from './core/dom.js';
 import { TOPIC } from './data/topics.js';
 import { sfx } from './sfx.js';
 
 const html = (tag, cls, s) => { const e = el(tag, cls); e.innerHTML = rich(s); return e; };
-// безопасная разметка: экранируем, потом формулы
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-export const rich = s => tx(esc(s));
 
+/** модель атома, как в КИМ: ядро с надписью «+Z», окружности-слои, чёрные точки-электроны */
 export function atomSVG(sh, z) {
   const R = 22, step = 22, size = 2 * (R + step * sh.length) + 8, c = size / 2;
   let s = `<svg viewBox="0 0 ${size} ${size}" width="${Math.min(260, size)}" role="img" aria-label="Модель атома: ${sh.join(', ')}">`;
-  s += `<circle cx="${c}" cy="${c}" r="${R - 6}" class="nuc"/><text x="${c}" y="${c + 5}" text-anchor="middle" class="nuct">+${z}</text>`;
+  s += `<circle cx="${c}" cy="${c}" r="${R - 6}" class="nuc"/><text x="${c}" y="${c + 5}" text-anchor="middle" class="nuct">+${z ?? 'Z'}</text>`;
   sh.forEach((n, i) => {
     const r = R + step * (i + 1) - 6;
     s += `<circle cx="${c}" cy="${c}" r="${r}" class="orb"/>`;
@@ -29,7 +27,8 @@ function head(host, spec, ctx) {
   host.append(top);
   host.append(html('h2', 'q', spec.prompt));
   if (spec.sub) host.append(el('div', 'sub', ...spec.sub.map(s => html('p', null, s))));
-  if (spec.pic?.atom) { const p = el('div', 'pic'); p.innerHTML = atomSVG(spec.pic.atom, spec.pic.z); host.append(p); }
+  if (spec.pic) { const p = el('div', 'pic'); p.innerHTML = atomSVG(spec.pic); host.append(p); }
+  if (spec.eq) host.append(html('p', 'eq', spec.eq));
 }
 
 /** Кнопки «Уверен / Думаю / Наугад» (уверенность до проверки), или одна кнопка «Проверить» */
@@ -51,7 +50,7 @@ export function feedback(host, ok, spec, ctx, extra) {
   if (spec.explain) fb.append(html('p', null, spec.explain));
   const t = TOPIC[ctx.task];
   if (!ok && t) {
-    const d = el('details', 'rule'); d.append(el('summary', null, 'Принцип: ' + t.title), ...t.rule.map(r => html('p', null, r)), html('p', 'tip', '💡 ' + t.tip));
+    const d = el('details', 'rule'); d.append(el('summary', null, 'Принцип: ' + t.title), ...t.rule.map(r => html('p', null, r)), html('p', 'tip', t.tip));
     fb.append(d);
   }
   host.append(fb);
@@ -94,24 +93,24 @@ export function runChoice(host, spec, ctx, inner) {
 export function runMulti(host, spec, ctx, inner) {
   return new Promise(resolve => {
     if (!inner) head(host, spec, ctx); else host.append(html('h3', 'q', spec.prompt));
-    const opts = shuffle(spec.options); const sel = new Set();
+    const opts = spec.fixed ? spec.options : shuffle(spec.options); const sel = new Set();
     const list = el('div', 'opts'); const bar = checkBar(submit, inner);
-    const hint = el('p', 'meta', `Отметь ${spec.need} варианта.`);
+    const hint = el('p', 'meta', spec.need ? `Отметь ${spec.need} варианта.` : 'Верных ответов может быть один или несколько.');
     opts.forEach((o, i) => {
       const b = button('', 'opt multi'); b.innerHTML = `<span class="k">${i + 1}</span><span>${rich(o.t)}</span>`;
       b.setAttribute('aria-pressed', 'false');
-      b.addEventListener('click', () => { if (b.disabled) return; sel.has(o) ? sel.delete(o) : sel.add(o); b.classList.toggle('picked', sel.has(o)); b.setAttribute('aria-pressed', sel.has(o)); bar.hidden = sel.size !== spec.need; });
+      b.addEventListener('click', () => { if (b.disabled) return; sel.has(o) ? sel.delete(o) : sel.add(o); b.classList.toggle('picked', sel.has(o)); b.setAttribute('aria-pressed', sel.has(o)); bar.hidden = spec.need ? sel.size !== spec.need : !sel.size; });
       o._b = b; list.append(b);
     });
     host.append(hint, list, bar);
     keys(n => opts[n - 1]?._b.click(), () => !bar.hidden && submit(inner ? 2 : 3));
     function submit(c) {
       unkeys(); bar.remove(); hint.remove(); list.querySelectorAll('.opt').forEach(b => { b.disabled = true; });
-      const right = [...sel].filter(o => o.ok).length;
+      const need = spec.need || opts.filter(o => o.ok).length, right = Math.max(0, [...sel].filter(o => o.ok).length - (spec.need ? 0 : [...sel].filter(o => !o.ok).length));
       opts.forEach(o => { if (o.ok) o._b.classList.add('is-ok'); else if (sel.has(o)) o._b.classList.add('is-bad'); });
-      const ok = right === spec.need;
+      const ok = right === need;
       const fb = feedback(host, ok ? true : right ? null : false, spec, ctx);
-      const res = { correct: ok, part: right / spec.need, conf: c, overconfident: !ok && c === 3 };
+      const res = { correct: ok, part: right / need, conf: c, overconfident: !ok && c === 3 };
       if (inner) resolve(res); else nextBtn(fb, resolve, res);
     }
   });
@@ -159,7 +158,7 @@ export function runMatch(host, spec, ctx, inner) {
 export function runOrder(host, spec, ctx) {
   return new Promise(resolve => {
     head(host, spec, ctx);
-    const shown = shuffle(spec.items); const seq = [];
+    const shown = spec.shown || shuffle(spec.items); const seq = [];
     const out = el('div', 'seq'); const list = el('div', 'opts row3');
     const bar = checkBar(submit);
     const redraw = () => { out.replaceChildren(...seq.map((s, i) => { const b = button('', 'chip picked'); b.innerHTML = `${i + 1}. ${rich(s)}`; b.addEventListener('click', () => { seq.splice(i, 1); sync(); }); return b; })); if (!seq.length) out.append(el('span', 'meta', 'Нажимай по порядку…')); };
@@ -271,6 +270,18 @@ export function runSteps(host, spec, ctx) {
   });
 }
 
+/** задание в формате КИМ (см. gen.js) → вопрос для обычного вида */
+export function classic(s) {
+  if (s.open) return { ...s.guide, explain: s.guide.explain };
+  const prompt = [s.text, s.text2].filter(Boolean).join(' '), sub = [s.context, s.given].filter(Boolean), base = { prompt, sub: sub.length ? sub : null, eq: s.eq, explain: s.explain, pic: s.pic };
+  if (s.left) return { ...base, type: 'match', left: s.left.map((t, i) => ({ t, a: +s.answer[i] - 1 })), right: s.right };
+  if (s.roles) return { ...base, type: 'match', left: s.roles.map((t, i) => ({ t, a: +s.answer[i] - 1 })), right: s.list };
+  if (s.inline) return { ...base, type: 'order', items: [...s.answer].map(c => s.inline[c - 1]), shown: s.inline };
+  if (s.fields) return { ...base, type: 'steps', prompt: 'Рассмотри модель атома и ответь на два вопроса.', parts: s.labels.map((l, i) => ({ type: 'number', prompt: l, answer: +s.fields[i], tol: 0, explain: i ? s.explain : '' })) };
+  if (s.number) return { ...base, type: 'number', answer: +s.answer.replace(',', '.'), tol: 0, unit: s.unit };
+  return { ...base, type: 'multi', fixed: true, need: s.any ? 0 : 2, options: s.list.map((t, i) => ({ t, ok: s.answer.includes(String(i + 1)) })) };
+}
+
 export const RUN = { choice: runChoice, multi: runMulti, match: runMatch, order: runOrder, number: runNumber, coef: runCoef, steps: runSteps };
 
 // ——— карточка «Принцип» (рабочий пример перед новым заданием) ———
@@ -282,7 +293,7 @@ export function runPrinciple(host, n, again) {
     const card = el('div', 'principle');
     const ex = el('div', 'ex'); ex.innerHTML = '<b>Пример.</b> ' + rich(t.example);
     card.append(...t.rule.map(r => html('p', null, r)), ex);
-    card.append(html('p', 'tip', '💡 ' + t.tip));
+    card.append(html('p', 'tip', t.tip));
     host.append(card);
     const b = button('Понятно, попробую →', 'btn primary next', () => resolve({ learn: true }));
     host.append(el('div', 'row', b)); b.focus({ preventScroll: true });
