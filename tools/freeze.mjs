@@ -11,6 +11,8 @@ const sums = () => {
   for (const t of [...THEMES.map(t => t.id), 'full']) for (let v = 1; v <= 12; v++) add(t, v);
   for (const t of THEMES.map(t => t.id)) add(t, 1, '7-10,20x3');
   add('carbon+nitrogen', 1); add('full', 1, '21x3');
+  // ссылки, уже отправленные ученику
+  add('carbon', 49, '4,6,8,9,10,12,14,17,18,19,21,22'); add('carbon', 5, '4,8,9,10,12,14,17,18,19,21,22');
   return out;
 };
 const G = existsSync(GOLD) ? JSON.parse(readFileSync(GOLD, 'utf8')) : { current: ed, editions: {} };

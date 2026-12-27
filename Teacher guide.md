@@ -2,6 +2,10 @@
 
 Site: https://ruzx.github.io/xemoge/. All links below are added after this address.
 
+## Cheat sheet for the student
+
+`#min` shows the minimum to remember, one card per topic. To change it, edit `js/pages/min.js`.
+
 ## Open a topic
 
 `#topic/carbon` opens carbon and silicon: 8 numbered variants and a short training.
@@ -31,7 +35,17 @@ Yes. A link always gives the same tasks in the same order. The first number (`1`
 
 Tasks 1 to 19 are checked by the site. Tasks 20 to 23 are compared with a model answer, and the student gives the marks. Please check these yourself, best on paper.
 
-## Reports
+## Homework results
+
+After the homework the student presses "Отправить результаты". On a phone this opens the usual share menu. On a computer the text is copied. You get the marks, the wrong answers and the written solutions of part 2. No setup is needed.
+
+## Help while solving
+
+Every task has one button, "Подсказка". It gives a tip and the rule first, then the start of this task, then the full solution. "Таблицы" opens the exam tables over the task. In a full exam variant there are no hints, only the tables.
+
+The results show which tasks were done with a hint and where the solution was opened. In training, such tasks come back sooner.
+
+## Automatic reports
 
 They are off by default. Set them up in `#teacher`, section "Отчёты" (steps are in "Автоотчёт для родителей.md"). The student sees a clear question and must agree. The student can switch reports off in settings.
 

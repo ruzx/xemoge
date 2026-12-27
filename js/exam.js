@@ -148,11 +148,12 @@ export function runExam(stage, spec, ctx) {
     const row = el('div', 'row'), done = (r, label = 'Дальше') => { const b = button(label, 'btn primary next', () => resolve(r)); stage.append(el('div', 'row', b)); b.focus({ preventScroll: true }); b.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
     const ok = button(spec.open ? 'Сравнить с решением' : 'Проверить', 'btn primary', submit); ok.disabled = !spec.open;
     if (ctx.again) paper.append(el('p', 'meta', 'Это задание уже было сегодня. Попробуй ещё раз.'));
-    paper.append(q.node); row.append(ok); stage.append(row);
-    if (spec.open) row.append(button('Решать по шагам', 'btn', async () => { const r = await RUN[spec.guide.type](stage, spec.guide, ctx); resolve({ ...r, guided: true }); }));
+    paper.append(q.node); row.append(ok); stage.append(row); const help = ctx.help; ctx.submit = submit;
+    if (help) { row.append(help.btn); q.body.append(help.box); } if (ctx.tables) row.append(ctx.tables);
+    if (spec.open) row.append(button('Решать по шагам', 'btn', async () => { ctx.tools = el('div', 'qtools', ctx.tables); const r = await RUN[spec.guide.type](stage, spec.guide, ctx); resolve({ ...r, guided: true }); }));
     else { q.node.addEventListener('keydown', e => { if (e.key === 'Enter' && !ok.disabled && !row.hidden) submit(); }); setTimeout(() => { if (matchMedia('(pointer:fine)').matches) q.node.querySelector('.ans input')?.focus({ preventScroll: true }); }, 50); }
     function submit() {
-      row.hidden = true; q.input.lock();
+      row.hidden = true; q.input.lock(); help?.lock();
       if (!spec.open) {
         const got = points(spec, value); q.body.append(verdict(spec, value, got)); sfx(got === spec.pts ? 'ok' : 'bad');
         return done({ correct: got === spec.pts, part: got / spec.pts, pts: got, conf: 2 });

@@ -32,8 +32,8 @@ async function examTask(n) {
     wide(s.id); btn('Дальше').click(); await wait(5);
   }
 }
-async function classicTask(n) {
-  await go('#play/t/' + n); let k = 0, last = null;
+async function classicTask(n, h = '#play/t/' + n) {
+  await go(h); let k = 0, last = null;
   for (let i = 0; i < 1500; i++) {
     if ($('.done')) return k;
     const s = W.__xem?.spec; let b;
@@ -58,16 +58,32 @@ try {
   for (const t of [...THEMES.map(t => t.id), 'full']) {
     await go('#'); await go(`#hw/1/${t}/1`, '.exq'); await wait(20); const l = build([t], 1); $$('.exq').forEach((q, k) => l[k].spec.open || fillExam(q, l[k].spec));
     btn('Сдать').click(); btn('Всё равно')?.click(); await until(() => $('.result h1'), 'результат ' + t); const bad = $$('.verdict:not(.ok)').length; if (bad) errs.push(`${t}: не приняты верные ответы (${bad})`);
+    if (!btn('Отправить результаты')) errs.push('нет кнопки отправки ' + t);
     wide(t); await go(`#key/1/${t}/1`, '.key .exq'); wide('ключ ' + t); await go('#topic/' + t);
   }
   log('Домашние работы: ' + (THEMES.length + 1));
   await go('#hw/1/carbon/2', '.exq'); btn('Бланк').click(); const i = await until(() => $('.bcells input'), 'бланк'); type(i, '123'); btn('Закрыть').click(); await wait(30);
   if ($$('.exq')[0].querySelector('input').value !== '1') errs.push('бланк не переносит ответ');
   btn('Таблицы').click(); await until(() => $('.overlay .ptab'), 'таблицы'); btn('Закрыть').click();
-  for (const [h, s] of [['#ref', '.stab'], ['#exam', '.timeline'], ['#progress', '.tlist'], ['#teacher', '.linkbox'], ['#topic/carbon', '.variants'], ['#t/12', '.principle'], ['#', '.start'], ['#setup=bad', '.say'], ['#r=bad', '.say']]) { await go(h, s); wide(h); }
+  for (const [h, s] of [['#ref', '.stab'], ['#min', '.mincard'], ['#exam', '.timeline'], ['#progress', '.tlist'], ['#teacher', '.linkbox'], ['#topic/carbon', '.variants'], ['#t/12', '.principle'], ['#', '.start'], ['#setup=bad', '.say'], ['#r=bad', '.say']]) { await go(h, s); wide(h); }
+  // помощь: три шага, отметка в результате, в полном варианте подсказок нет
+  const copy = () => { let t = ''; Object.defineProperty(W.navigator, 'clipboard', { value: { writeText: async x => { t = x; } }, configurable: true }); Object.defineProperty(W.navigator, 'share', { value: undefined, configurable: true }); return () => t; };
+  await go('#'); await go('#hw/1/carbon/4', '.helpbtn'); for (let j = 0; j < 3; j++) { $('.helpbtn').click(); await wait(5); } $$('.helpbtn')[1].click();
+  if ($$('.helpstep').length !== 4) errs.push('шаги помощи: ' + $$('.helpstep').length); wide('помощь в работе');
+  await go('#'); await go('#hw/1/carbon/4', '.helpstep'); if ($$('.helpstep').length !== 4) errs.push('помощь не сохранилась');
+  btn('Сдать').click(); btn('Всё равно').click(); await until(() => $('.result h1'), 'результат с помощью'); if ($('.helpbtn') || $('.helpbox')) errs.push('помощь осталась после сдачи');
+  let got = copy(); btn('Отправить результаты').click(); await wait(20); if (!/решение открыто/.test(got()) || !/с подсказкой/.test(got()) || !/Без помощи: 12 из 14/.test(got())) errs.push('помощь не видна в результатах: ' + got().slice(0, 200));
+  await go('#hw/1/full/2', '.exq'); if ($('.helpbtn')) errs.push('подсказки в полном варианте');
+  await go('#play/t/8'); await until(() => $('.helpbtn') || btn('Понятно'), 'тренировка'); btn('Понятно')?.click(); await until(() => $('.helpbtn'), 'подсказка в тренировке');
+  btn('Таблицы').click(); await until(() => $('dialog .ptab'), 'таблицы в тренировке'); btn('Закрыть').click(); for (let j = 0; j < 3; j++) { btn(['Подсказка', 'Ещё подсказка', 'Показать решение'][j]).click(); await wait(10); } if (!$('.verdict') || !btn('Дальше')) errs.push('решение в тренировке');
+  // переключатель в домашней работе: туда и обратно, ответы на месте
+  await go('#'); await go('#hw/1/carbon/3', '.exq'); type($('.exq .ans input'), '2'); await wait(30); $('.viewsw').click(); await until(() => $('.q'), 'обычный вид работы'); wide('работа, обычный вид');
+  if (!$('.viewsw')) errs.push('в работе нет переключателя'); else { $('.viewsw').click(); await until(() => $('.exq'), 'возврат в вид ОГЭ'); await wait(30); if ($('.exq .ans input').value !== '2') errs.push('после переключения пропал ответ'); }
+  await go('#', '.start');
   $('.viewsw').click(); await wait(50); if (D.documentElement.dataset.style !== 'classic') errs.push('переключатель вида');
   await boot('classic'); n = 0; for (let t = 1; t <= 23; t++) n += await classicTask(t) || 0; log('Обычный вид: заданий пройдено ' + n);
-  await go('#hw/1/carbon/1'); await until(() => $('.q'), 'домашняя работа в обычном виде');
+  await go('#hw/1/carbon/1'); await until(() => $('.q'), 'домашняя работа в обычном виде'); for (let j = 0; j < 3; j++) { $('.helpbtn').click(); await wait(5); } if ($$('.helpstep').length !== 3) errs.push('помощь в обычном виде'); wide('помощь, обычный вид');
+  btn('Таблицы').click(); await until(() => $('dialog .ptab'), 'таблицы в обычном виде'); btn('Закрыть').click(); await go('#'); await go('#hw/1/bond/1/4x2'); const nk = await classicTask(0, '#hw/1/bond/1/4x2'); if (nk !== 2 || !btn('Отправить результаты')) errs.push('конец работы в обычном виде ' + nk);
 } catch (e) { errs.push(e.stack || String(e)); }
 clean(); f.src = 'about:blank';
 log(errs.length ? 'ОШИБКИ (' + errs.length + '):\n' + [...new Set(errs)].slice(0, 40).join('\n') : 'ВСЁ В ПОРЯДКЕ'); document.title = errs.length ? 'ОШИБКИ' : 'ОК';
